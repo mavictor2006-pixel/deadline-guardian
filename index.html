@@ -1,0 +1,58 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Deadline Guardian</title>
+<style>body{font-family:system-ui;max-width:760px;margin:40px auto;padding:0 16px;background:#0f1420;color:#eef2ff}textarea{width:100%;height:150px;border-radius:12px;padding:12px;box-sizing:border-box}button{background:#7c5cff;color:#fff;border:0;padding:12px 20px;border-radius:10px;font-size:16px;cursor:pointer;margin-right:8px}button.secondary{background:#24304d}.card{background:#1a2236;border-radius:12px;padding:14px;margin:12px 0}.urgent{border-left:5px solid #ff5470}.soon{border-left:5px solid #ffb020}.ok{border-left:5px solid #2ee6a8}small{opacity:.75}</style>
+<h1>🛡️ Deadline Guardian</h1>
+<p>Students miss opportunities not from laziness, but because deadlines hide inside long notices. Paste any notice — Deadline Guardian extracts every date, ranks urgency, turns it into an action checklist, and exports a calendar file with a one-day-before reminder. All processing runs on-device; nothing is uploaded.</p>
+<textarea id="in">GenHacks submissions close Dec 26, 2026 at 5:00 PM EST. 高等数学（2）期末考试 2027年1月7日 09:00–11:00。FlagOS 报名截止 12月31日。ConstructEd closes 2026-12-29.</textarea><br><br>
+<button onclick="run()">Extract deadlines</button>
+<button class="secondary" onclick="exportIcs()">Export .ics calendar</button>
+<button class="secondary" onclick="copyChecklist()">Copy checklist</button>
+<div id="out"></div>
+<script>
+const months={jan:0,feb:1,mar:2,apr:3,may:4,jun:5,jul:6,aug:7,sep:8,oct:9,nov:10,dec:11};
+let current=[];
+const esc=s=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function parse(t){
+ const found=[],seen=new Set();
+ const push=(d,label)=>{if(isNaN(d))return;const key=d.toDateString()+'|'+label.trim().slice(-30);if(seen.has(key))return;seen.add(key);found.push({d,label:label.trim().slice(0,90)})};
+ let m;const fullSpans=[];
+ const re1=/(\d{4})[-年](\d{1,2})[-月](\d{1,2})日?/g;
+ while(m=re1.exec(t)){fullSpans.push([m.index,m.index+m[0].length]);push(new Date(+m[1],+m[2]-1,+m[3]),t.slice(Math.max(0,m.index-40),m.index+20));}
+ const re2=/(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})/gi;
+ while(m=re2.exec(t))push(new Date(+m[3],months[m[1].toLowerCase()],+m[2]),t.slice(Math.max(0,m.index-40),m.index+25));
+ const re3=/(?<!\d)(\d{1,2})月(\d{1,2})日/g;
+ while(m=re3.exec(t)){if(fullSpans.some(([a,b])=>m.index>=a&&m.index<b))continue;push(new Date(new Date().getFullYear(),+m[1]-1,+m[2]),t.slice(Math.max(0,m.index-40),m.index+15));}
+ return found.sort((a,b)=>a.d-b.d);
+}
+function run(){
+ current=parse(document.getElementById('in').value);const now=new Date();
+ document.getElementById('out').innerHTML=current.length?current.map(x=>{
+  const days=Math.ceil((x.d-now)/864e5),cls=days<=2?'urgent':days<=14?'soon':'ok';
+  const tag=days<0?'overdue':days===0?'today':days+' day(s) left';
+  return `<div class="card ${cls}"><b>${x.d.toDateString()}</b> · ${tag}<br><small>${esc(x.label)}</small><br>☐ Confirm source &nbsp; ☐ Prepare materials &nbsp; ☐ Submit early</div>`;
+ }).join(''):'<div class="card">No dates found — try including a full date.</div>';
+}
+const pad=n=>String(n).padStart(2,'0');
+const icsDate=d=>d.getFullYear()+pad(d.getMonth()+1)+pad(d.getDate());
+function exportIcs(){
+ if(!current.length)run();if(!current.length)return;
+ const lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Deadline Guardian//EN'];
+ current.forEach((x,i)=>{
+  const end=new Date(x.d);end.setDate(end.getDate()+1);
+  lines.push('BEGIN:VEVENT','UID:deadline-guardian-'+Date.now()+'-'+i+'@local',
+   'DTSTART;VALUE=DATE:'+icsDate(x.d),'DTEND;VALUE=DATE:'+icsDate(end),
+   'SUMMARY:Deadline — '+x.label.replace(/[\r\n,;]/g,' ').slice(0,60),
+   'DESCRIPTION:Confirm source. Prepare materials. Submit early.',
+   'BEGIN:VALARM','TRIGGER:-P1D','ACTION:DISPLAY','DESCRIPTION:Deadline tomorrow','END:VALARM','END:VEVENT');
+ });
+ lines.push('END:VCALENDAR');
+ const a=document.createElement('a');
+ a.href=URL.createObjectURL(new Blob([lines.join('\r\n')],{type:'text/calendar'}));
+ a.download='deadline-guardian.ics';a.click();URL.revokeObjectURL(a.href);
+}
+async function copyChecklist(){
+ if(!current.length)run();
+ const text=current.map(x=>`- [ ] ${x.d.toDateString()} — ${x.label}\n  - [ ] Confirm source\n  - [ ] Prepare materials\n  - [ ] Submit early`).join('\n');
+ try{await navigator.clipboard.writeText(text);alert('Checklist copied.');}catch(e){prompt('Copy your checklist:',text);}
+}
+run();
+</script></html>
