@@ -1,11 +1,16 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><title>Deadline Guardian</title>
 <style>body{font-family:system-ui;max-width:760px;margin:40px auto;padding:0 16px;background:#0f1420;color:#eef2ff}textarea{width:100%;height:150px;border-radius:12px;padding:12px;box-sizing:border-box}button{background:#7c5cff;color:#fff;border:0;padding:12px 20px;border-radius:10px;font-size:16px;cursor:pointer;margin-right:8px}button.secondary{background:#24304d}.card{background:#1a2236;border-radius:12px;padding:14px;margin:12px 0}.urgent{border-left:5px solid #ff5470}.soon{border-left:5px solid #ffb020}.ok{border-left:5px solid #2ee6a8}small{opacity:.75}</style>
 <h1>🛡️ Deadline Guardian</h1>
-<p>Students miss opportunities not from laziness, but because deadlines hide inside long notices. Paste any notice — Deadline Guardian extracts every date, ranks urgency, turns it into an action checklist, and exports a calendar file with a one-day-before reminder. All processing runs on-device; nothing is uploaded.</p>
-<textarea id="in">GenHacks submissions close Dec 26, 2026 at 5:00 PM EST. 高等数学（2）期末考试 2027年1月7日 09:00–11:00。FlagOS 报名截止 12月31日。ConstructEd closes 2026-12-29.</textarea><br><br>
+<p>Students miss opportunities not from laziness, but because deadlines hide inside long notices. Paste any notice — Deadline Guardian extracts every date, ranks urgency, turns it into an action checklist, and exports a calendar file with a one-day-before reminder. Offline extraction runs on-device; optional AI mode (below) sends the notice only to an LLM endpoint you choose, with your own key.</p>
+<textarea id="in">ForgeHacks submissions close Dec 27, 2026 at 12:00 PM ET. 高等数学（2）期末考试 2027年1月7日 09:00–11:00，请提前一周开始复习。FlagOS 报名截止 12月31日。ConstructEd closes 2026-12-29. Submit the scholarship form next Friday.</textarea><br><br>
 <button onclick="run()">Extract deadlines</button>
 <button class="secondary" onclick="exportIcs()">Export .ics calendar</button>
 <button class="secondary" onclick="copyChecklist()">Copy checklist</button>
+<div class="card"><b>🤖 AI mode (ForgeHacks addition)</b><br><small>Rule-based extraction above works offline. AI mode sends the notice to an OpenAI-compatible LLM you choose, so it can resolve relative dates ("next Friday"), name each event, and write a concrete next action. Your key stays in this browser tab and is sent only to the endpoint you enter.</small><br><br>
+<input id="endpoint" value="https://api.openai.com/v1/chat/completions" style="width:100%;padding:8px;border-radius:8px;box-sizing:border-box"><br><br>
+<input id="model" value="gpt-4o-mini" style="width:48%;padding:8px;border-radius:8px"> <input id="apikey" type="password" placeholder="Your API key (not stored)" style="width:48%;padding:8px;border-radius:8px"><br><br>
+<button onclick="runAI()">AI extract &amp; prioritize</button> <button class="secondary" onclick="runAIDemo()">Preview AI output format (sample)</button>
+<div id="aiout"></div></div>
 <div id="out"></div>
 <script>
 const months={jan:0,feb:1,mar:2,apr:3,may:4,jun:5,jul:6,aug:7,sep:8,oct:9,nov:10,dec:11};
@@ -54,5 +59,49 @@ async function copyChecklist(){
  const text=current.map(x=>`- [ ] ${x.d.toDateString()} — ${x.label}\n  - [ ] Confirm source\n  - [ ] Prepare materials\n  - [ ] Submit early`).join('\n');
  try{await navigator.clipboard.writeText(text);alert('Checklist copied.');}catch(e){prompt('Copy your checklist:',text);}
 }
+function render(){
+ const now=new Date();
+ document.getElementById('out').innerHTML=current.length?current.map(x=>{
+  const days=Math.ceil((x.d-now)/864e5),cls=days<=2?'urgent':days<=14?'soon':'ok';
+  const tag=days<0?'overdue':days===0?'today':days+' day(s) left';
+  const act=x.action?esc(x.action):'☐ Confirm source &nbsp; ☐ Prepare materials &nbsp; ☐ Submit early';
+  return `<div class="card ${cls}"><b>${x.d.toDateString()}</b> · ${tag}${x.priority?' · AI priority: '+esc(x.priority):''}<br><small>${esc(x.label)}</small><br>${act}</div>`;
+ }).join(''):'<div class="card">No dates found — try including a full date.</div>';
+}
+function mergeAI(items){
+ const seen=new Set(current.map(x=>x.d.toDateString()+'|'+x.label.slice(0,30)));
+ items.forEach(it=>{const d=new Date(it.date+'T00:00:00');if(isNaN(d))return;
+  const label=(it.title||'Deadline')+(it.source?' — '+it.source:'');
+  const key=d.toDateString()+'|'+label.slice(0,30);if(seen.has(key))return;seen.add(key);
+  current.push({d,label,action:it.action?'☐ '+it.action:'',priority:it.priority||''});});
+ current.sort((a,b)=>a.d-b.d);render();
+}
+async function runAI(){
+ const key=document.getElementById('apikey').value.trim();
+ const out=document.getElementById('aiout');
+ if(!key){out.innerHTML='<small>Enter your own API key first, or use the sample preview below. Nothing was sent.</small>';return;}
+ out.innerHTML='<small>Asking the model…</small>';
+ const today=new Date().toISOString().slice(0,10);
+ try{
+  const r=await fetch(document.getElementById('endpoint').value.trim(),{method:'POST',
+   headers:{'Content-Type':'application/json','Authorization':'Bearer '+key},
+   body:JSON.stringify({model:document.getElementById('model').value.trim(),temperature:0,
+    messages:[{role:'system',content:'Extract every deadline from the notice. Today is '+today+'. Resolve relative dates. Reply with ONLY a JSON array: [{"title":string,"date":"YYYY-MM-DD","action":string,"priority":"high|medium|low","source":string}]. No markdown.'},
+              {role:'user',content:document.getElementById('in').value}]})});
+  if(!r.ok)throw new Error('HTTP '+r.status);
+  const data=await r.json();
+  const text=data.choices[0].message.content.replace(/```json|```/g,'').trim();
+  const items=JSON.parse(text);
+  if(!current.length)run();
+  mergeAI(items);
+  out.innerHTML='<small>AI found '+items.length+' deadline(s), merged above. Verify against the original notice before acting.</small>';
+ }catch(e){out.innerHTML='<small>AI request failed ('+esc(e.message)+'). Offline extraction above still works.</small>';}
+}
+function runAIDemo(){
+ if(!current.length)run();
+ mergeAI([{title:'Scholarship form (relative date resolved by AI)',date:new Date(Date.now()+5*864e5).toISOString().slice(0,10),action:'Ask the counsellor for the signature page, then submit',priority:'high',source:'sample output — connect a key for live AI'}]);
+ document.getElementById('aiout').innerHTML='<small>Sample only: this shows the exact JSON shape live AI mode merges in. It is not a live model call.</small>';
+}
+
 run();
 </script></html>
