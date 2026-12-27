@@ -1,12 +1,12 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><title>Deadline Guardian</title>
 <style>body{font-family:system-ui;max-width:760px;margin:40px auto;padding:0 16px;background:#0f1420;color:#eef2ff}textarea{width:100%;height:150px;border-radius:12px;padding:12px;box-sizing:border-box}button{background:#7c5cff;color:#fff;border:0;padding:12px 20px;border-radius:10px;font-size:16px;cursor:pointer;margin-right:8px}button.secondary{background:#24304d}.card{background:#1a2236;border-radius:12px;padding:14px;margin:12px 0}.urgent{border-left:5px solid #ff5470}.soon{border-left:5px solid #ffb020}.ok{border-left:5px solid #2ee6a8}small{opacity:.75}</style>
 <h1>🛡️ Deadline Guardian</h1>
-<p>Students miss opportunities not from laziness, but because deadlines hide inside long notices. Paste any notice — Deadline Guardian extracts every date, ranks urgency, turns it into an action checklist, and exports a calendar file with a one-day-before reminder. Offline extraction runs on-device; optional AI mode (below) sends the notice only to an LLM endpoint you choose, with your own key.</p>
-<textarea id="in">ForgeHacks submissions close Dec 27, 2026 at 12:00 PM ET. 高等数学（2）期末考试 2027年1月7日 09:00–11:00，请提前一周开始复习。FlagOS 报名截止 12月31日。ConstructEd closes 2026-12-29. Submit the scholarship form next Friday.</textarea><br><br>
+<p>Students miss opportunities not from laziness, but because deadlines hide inside long notices — and knowing the date is not the same as being ready for it. Paste any notice: Deadline Guardian extracts every date, ranks urgency, builds a backwards <b>study sprint</b> for each one (diagnose weak topics → targeted practice → timed mock → review mistakes), and exports it all to your calendar. Offline extraction runs on-device; optional AI mode (below) sends the notice only to an LLM endpoint you choose, with your own key.</p>
+<textarea id="in">高等数学（2）期末考试 2027年1月7日 09:00–11:00，请提前一周开始复习。ConstructEd closes 2026-12-29. FlagOS 报名截止 12月31日。Submit the scholarship form next Friday.</textarea><br><br>
 <button onclick="run()">Extract deadlines</button>
 <button class="secondary" onclick="exportIcs()">Export .ics calendar</button>
 <button class="secondary" onclick="copyChecklist()">Copy checklist</button>
-<div class="card"><b>🤖 AI mode (ForgeHacks addition)</b><br><small>Rule-based extraction above works offline. AI mode sends the notice to an OpenAI-compatible LLM you choose, so it can resolve relative dates ("next Friday"), name each event, and write a concrete next action. Your key stays in this browser tab and is sent only to the endpoint you enter.</small><br><br>
+<div class="card"><b>🤖 AI mode (optional)</b><br><small>Rule-based extraction above works offline. AI mode sends the notice to an OpenAI-compatible LLM you choose, so it can resolve relative dates ("next Friday"), name each event, and write a concrete next action. Your key stays in this browser tab and is sent only to the endpoint you enter.</small><br><br>
 <input id="endpoint" value="https://api.openai.com/v1/chat/completions" style="width:100%;padding:8px;border-radius:8px;box-sizing:border-box"><br><br>
 <input id="model" value="gpt-4o-mini" style="width:48%;padding:8px;border-radius:8px"> <input id="apikey" type="password" placeholder="Your API key (not stored)" style="width:48%;padding:8px;border-radius:8px"><br><br>
 <button onclick="runAI()">AI extract &amp; prioritize</button> <button class="secondary" onclick="runAIDemo()">Preview AI output format (sample)</button>
@@ -28,12 +28,27 @@ function parse(t){
  while(m=re3.exec(t)){if(fullSpans.some(([a,b])=>m.index>=a&&m.index<b))continue;push(new Date(new Date().getFullYear(),+m[1]-1,+m[2]),t.slice(Math.max(0,m.index-40),m.index+15));}
  return found.sort((a,b)=>a.d-b.d);
 }
+// ConstructEd addition: a backwards study sprint. Knowing a date does not
+// make a student ready; spacing diagnosis, practice and a timed mock before
+// it is what turns a deadline into deeper understanding instead of cramming.
+function studyPlan(d){
+ const today=new Date();today.setHours(0,0,0,0);
+ const steps=[[14,'Diagnose: list your weak topics, do one past-paper section untimed'],
+  [7,'Targeted practice on the weakest topics only'],
+  [3,'Timed mock under exam conditions — mark it the same day'],
+  [1,'Review mistakes only — no new material']];
+ const plan=steps.map(([back,text])=>{const when=new Date(d);when.setDate(when.getDate()-back);return{when,text};})
+  .filter(s=>s.when>=today);
+ if(!plan.length&&d>=today)plan.push({when:today,text:'Compressed sprint: diagnose weak topics today, then review mistakes'});
+ return plan;
+}
+const sprintHtml=x=>{const p=studyPlan(x.d);return p.length?'<br><small>📚 Study sprint:<br>'+p.map(s=>'☐ '+s.when.toDateString()+' — '+esc(s.text)).join('<br>')+'</small>':'';};
 function run(){
  current=parse(document.getElementById('in').value);const now=new Date();
  document.getElementById('out').innerHTML=current.length?current.map(x=>{
   const days=Math.ceil((x.d-now)/864e5),cls=days<=2?'urgent':days<=14?'soon':'ok';
   const tag=days<0?'overdue':days===0?'today':days+' day(s) left';
-  return `<div class="card ${cls}"><b>${x.d.toDateString()}</b> · ${tag}<br><small>${esc(x.label)}</small><br>☐ Confirm source &nbsp; ☐ Prepare materials &nbsp; ☐ Submit early</div>`;
+  return `<div class="card ${cls}"><b>${x.d.toDateString()}</b> · ${tag}<br><small>${esc(x.label)}</small><br>☐ Confirm source &nbsp; ☐ Prepare materials &nbsp; ☐ Submit early${sprintHtml(x)}</div>`;
  }).join(''):'<div class="card">No dates found — try including a full date.</div>';
 }
 const pad=n=>String(n).padStart(2,'0');
@@ -48,6 +63,13 @@ function exportIcs(){
    'SUMMARY:Deadline — '+x.label.replace(/[\r\n,;]/g,' ').slice(0,60),
    'DESCRIPTION:Confirm source. Prepare materials. Submit early.',
    'BEGIN:VALARM','TRIGGER:-P1D','ACTION:DISPLAY','DESCRIPTION:Deadline tomorrow','END:VALARM','END:VEVENT');
+  studyPlan(x.d).forEach((s,j)=>{
+   const send=new Date(s.when);send.setDate(send.getDate()+1);
+   lines.push('BEGIN:VEVENT','UID:deadline-guardian-sprint-'+Date.now()+'-'+i+'-'+j+'@local',
+    'DTSTART;VALUE=DATE:'+icsDate(s.when),'DTEND;VALUE=DATE:'+icsDate(send),
+    'SUMMARY:Study sprint — '+s.text.replace(/[\r\n,;]/g,' ').slice(0,60),
+    'DESCRIPTION:For the deadline on '+x.d.toDateString()+'.','END:VEVENT');
+  });
  });
  lines.push('END:VCALENDAR');
  const a=document.createElement('a');
@@ -56,7 +78,7 @@ function exportIcs(){
 }
 async function copyChecklist(){
  if(!current.length)run();
- const text=current.map(x=>`- [ ] ${x.d.toDateString()} — ${x.label}\n  - [ ] Confirm source\n  - [ ] Prepare materials\n  - [ ] Submit early`).join('\n');
+ const text=current.map(x=>`- [ ] ${x.d.toDateString()} — ${x.label}\n  - [ ] Confirm source\n  - [ ] Prepare materials\n  - [ ] Submit early`+studyPlan(x.d).map(s=>`\n  - [ ] ${s.when.toDateString()} — ${s.text}`).join('')).join('\n');
  try{await navigator.clipboard.writeText(text);alert('Checklist copied.');}catch(e){prompt('Copy your checklist:',text);}
 }
 function render(){
@@ -65,7 +87,7 @@ function render(){
   const days=Math.ceil((x.d-now)/864e5),cls=days<=2?'urgent':days<=14?'soon':'ok';
   const tag=days<0?'overdue':days===0?'today':days+' day(s) left';
   const act=x.action?esc(x.action):'☐ Confirm source &nbsp; ☐ Prepare materials &nbsp; ☐ Submit early';
-  return `<div class="card ${cls}"><b>${x.d.toDateString()}</b> · ${tag}${x.priority?' · AI priority: '+esc(x.priority):''}<br><small>${esc(x.label)}</small><br>${act}</div>`;
+  return `<div class="card ${cls}"><b>${x.d.toDateString()}</b> · ${tag}${x.priority?' · AI priority: '+esc(x.priority):''}<br><small>${esc(x.label)}</small><br>${act}${sprintHtml(x)}</div>`;
  }).join(''):'<div class="card">No dates found — try including a full date.</div>';
 }
 function mergeAI(items){
